@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from filevalidator.plug import ValidationMode
 from filevalidator.report import (
     MAX_XML_MESSAGE_BYTES,
     TRUNCATION_MARKER,
@@ -21,12 +22,20 @@ class XmlReportTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             report_path = Path(tmpdir) / "report.xml"
-            with XmlReport(report_path, "report.xsl", base=base):
+            with XmlReport(report_path, "report.xsl", base=base, mode=ValidationMode.STRICT):
                 pass
 
-            loaded = XmlReport.load_report(report_path)
+            json_path = Path(tmpdir) / "report.json"
+            with JsonReport(json_path, base=base, mode=ValidationMode.STRICT):
+                pass
 
-        self.assertEqual(base, loaded.base)
+            xml_loaded = XmlReport.load_report(report_path)
+            json_loaded = JsonReport.load_report(json_path)
+
+        self.assertEqual(base, xml_loaded.base)
+        self.assertEqual(base, json_loaded.base)
+        self.assertEqual(ValidationMode.STRICT, xml_loaded.mode)
+        self.assertEqual(ValidationMode.STRICT, json_loaded.mode)
 
     def test_invalid_xml_characters_round_trip(self):
         path = "bad\x01name.pdf"
@@ -53,12 +62,12 @@ class XmlReportTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             xml_path = Path(tmpdir) / "report.xml"
-            with XmlReport(xml_path, "report.xsl") as report:
+            with XmlReport(xml_path, "report.xsl", mode=ValidationMode.STRICT) as report:
                 report.write("sample.bin", expected)
                 report.write("sample-no-mtime.bin", expected_without_mtime)
 
             json_path = Path(tmpdir) / "report.json"
-            with JsonReport(json_path) as report:
+            with JsonReport(json_path, mode=ValidationMode.STRICT) as report:
                 report.write("sample.bin", expected)
                 report.write("sample-no-mtime.bin", expected_without_mtime)
 
@@ -68,6 +77,8 @@ class XmlReportTest(unittest.TestCase):
         expected_report = {"sample.bin": expected, "sample-no-mtime.bin": expected_without_mtime}
         self.assertEqual(expected_report, xml_loaded)
         self.assertEqual(expected_report, json_loaded)
+        self.assertEqual(ValidationMode.STRICT, xml_loaded.mode)
+        self.assertEqual(ValidationMode.STRICT, json_loaded.mode)
 
     def test_missing_size_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmpdir:

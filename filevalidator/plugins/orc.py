@@ -2,7 +2,7 @@ from pyarrow import orc
 from pyarrow.lib import ArrowException
 
 from ..limits import has_os_error_errno
-from ..plug import Filetypes, ValidationResult
+from ..plug import Filetypes, ValidationMode, ValidationResult
 
 
 @Filetypes.plugin(["orc"])
@@ -10,7 +10,9 @@ class ORC:
     def __init__(self) -> None:
         pass
 
-    def validate(self, path: str, ext: str, file_size: int, strict: bool = True) -> ValidationResult:
+    def validate(
+        self, path: str, ext: str, file_size: int, mode: ValidationMode = ValidationMode.NORMAL
+    ) -> ValidationResult:
         try:
             orc_file = orc.ORCFile(path)
             for i in range(orc_file.nstripes):

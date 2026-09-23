@@ -10,12 +10,18 @@ from genutility.json import json_lines
 from lxml import etree
 from typing_extensions import Self
 
+from .plug import ValidationMode
+
 logger = logging.getLogger(__name__)
 
 XML_TEXT_NODE_LIMIT = 10_000_000
 MAX_XML_MESSAGE_BYTES = XML_TEXT_NODE_LIMIT - 1
 TRUNCATION_MARKER = " ,,, "
 BACKSLASH_ENCODING = "backslash-xml10"
+
+
+def _report_mode_value(mode: ValidationMode) -> str:
+    return mode.value
 
 
 @dataclass(frozen=True)
@@ -27,9 +33,10 @@ class ReportEntry:
 
 
 class ReportData(dict):
-    def __init__(self, base: Optional[str] = None) -> None:
+    def __init__(self, base: Optional[str] = None, mode: Optional[ValidationMode] = None) -> None:
         super().__init__()
         self.base = base
+        self.mode = mode
 
 
 class ReportBase:
@@ -216,9 +223,16 @@ def _truncate_xml_message(message: str, max_bytes: int = MAX_XML_MESSAGE_BYTES) 
 
 
 class XmlReport(ReportBase):
-    def __init__(self, path: Path, xslfile: str, base: Optional[str] = None) -> None:
+    def __init__(
+        self,
+        path: Path,
+        xslfile: str,
+        base: Optional[str] = None,
+        mode: ValidationMode = ValidationMode.NORMAL,
+    ) -> None:
         self._stack = ExitStack()
         self._closed = False
+        mode = _report_mode_value(mode)
 
         try:
             self.xml = self._stack.enter_context(etree.xmlfile(os.fspath(path), encoding="utf-8"))
@@ -240,6 +254,7 @@ class XmlReport(ReportBase):
                 report_attrib["base"] = encoded_base
                 if base_encoding:
                     report_attrib["base-encoding"] = base_encoding
+            report_attrib["mode"] = mode
 
             self._stack.enter_context(self.xml.element("report", report_attrib))
             self.xml.write("\n")
@@ -298,6 +313,13 @@ class XmlReport(ReportBase):
             if event == "start" and elem.tag == "report":
                 if "base" in elem.attrib:
                     ret.base = _decode_xml10_text(elem.attrib["base"], elem.attrib.get("base-encoding", ""))
+                if "mode" in elem.attrib:
+                    try:
+                        ret.mode = ValidationMode(elem.attrib["mode"])
+                    except ValueError:
+                        raise ValueError(
+                            f"Unsupported validation mode in XML report: {elem.attrib['mode']!r}"
+                        ) from None
                 continue
             if event != "end" or elem.tag != "file":
                 continue
@@ -328,8 +350,14 @@ class XmlReport(ReportBase):
 
 
 class JsonReport(ReportBase):
-    def __init__(self, path: Path) -> None:
+    def __init__(
+        self,
+        path: Path,
+        base: Optional[str] = None,
+        mode: ValidationMode = ValidationMode.NORMAL,
+    ) -> None:
         self.jl = json_lines.from_path(path, "wt", encoding="utf-8")
+        self.jl.write({"type": "metadata", "base": base, "mode": _report_mode_value(mode)})
 
     def write(self, path: str, entry: ReportEntry) -> None:
         self.jl.write(
@@ -353,6 +381,15 @@ class JsonReport(ReportBase):
         ret = ReportData()
 
         for obj in json_lines.from_path(path, "rt", encoding="utf-8"):
+            if obj.get("type") == "metadata":
+                ret.base = obj.get("base")
+                if "mode" in obj:
+                    try:
+                        ret.mode = ValidationMode(obj["mode"])
+                    except (TypeError, ValueError):
+                        raise ValueError(f"Unsupported validation mode in JSON report: {obj['mode']!r}") from None
+                continue
+
             filepath = obj["path"]
 
             if fail_on_dups and filepath in ret:

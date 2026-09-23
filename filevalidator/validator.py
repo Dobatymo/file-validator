@@ -4,11 +4,18 @@ from argparse import ArgumentDefaultsHelpFormatter, ArgumentParser
 from contextlib import suppress
 from importlib import import_module
 from pathlib import Path
-from typing import Dict, Optional, Sequence
+from typing import Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple, Type, cast
 
-from genutility.args import is_dir, is_file, out_dir, suffix_lower_raw
+from genutility.args import is_dir, is_dir_or_new_nofollow, is_file, suffix_lower_raw
 from genutility.datetime import now
-from genutility.filesystem import MyDirEntry, entrysuffix, filter_recall, scandir_error_log_warning, scandir_rec
+from genutility.filesystem import (
+    MyDirEntry,
+    MyDirEntryT,
+    entrysuffix,
+    filter_recall,
+    scandir_error_log_warning,
+    scandir_rec,
+)
 from genutility.json import read_json
 from genutility.rich import Progress
 from platformdirs import user_config_dir
@@ -18,7 +25,7 @@ from rich.progress import BarColumn, MofNCompleteColumn, TextColumn, TimeElapsed
 from rich.progress import Progress as RichProgress
 
 from . import plugins
-from .plug import Filetypes, Plugin, PluginError
+from .plug import Filetypes, Plugin, PluginError, ValidationMode
 from .report import JsonReport, ReportBase, ReportData, ReportEntry, Stdout, XmlReport, load_report
 
 logger = logging.getLogger(__name__)
@@ -30,6 +37,7 @@ APP_AUTHOR = "Dobatymo"
 
 USER_CONFIG_DIR = Path(user_config_dir(APP_NAME, APP_AUTHOR))
 ALLOW_RESUME_BASE_CHANGE_FLAG = "--allow-resume-base-change"
+PluginClass = Type[Plugin]
 
 
 def get_relative_report_base(paths: Sequence[Path], relative: bool) -> Optional[str]:
@@ -49,22 +57,36 @@ def load_resume_info(
     paths: Sequence[Path],
     relative: bool,
     allow_resume_base_change: bool = False,
+    mode: ValidationMode = ValidationMode.NORMAL,
 ) -> ReportData:
     if resumefile is None:
         return ReportData()
 
     resume_info = load_report(resumefile)
+    if resume_info.mode != mode:
+        if resume_info.mode is None:
+            raise ValueError("Resume report does not contain a validation mode; it cannot be reused safely")
+        raise ValueError(
+            f"Resume report uses validation mode {resume_info.mode.value!r}, but the current mode is {mode.value!r}"
+        )
+
     current_base = get_relative_report_base(paths, relative)
-    if current_base is not None and resume_info.base is not None and not allow_resume_base_change:
-        if normalize_base(resume_info.base) != normalize_base(current_base):
-            raise ValueError(
-                f"Resume report base {resume_info.base!r} does not match current --relative base {current_base!r}. "
-                f"Use {ALLOW_RESUME_BASE_CHANGE_FLAG} to reuse resume data from a different base."
-            )
+    if (
+        current_base is not None
+        and resume_info.base is not None
+        and not allow_resume_base_change
+        and normalize_base(resume_info.base) != normalize_base(current_base)
+    ):
+        raise ValueError(
+            f"Resume report base {resume_info.base!r} does not match current --relative base {current_base!r}. "
+            f"Use {ALLOW_RESUME_BASE_CHANGE_FLAG} to reuse resume data from a different base."
+        )
     return resume_info
 
 
-def scan(paths: Sequence[Path], recursive: bool, relative: bool, recall: bool):
+def scan(
+    paths: Sequence[Path], recursive: bool, relative: bool, recall: bool, follow_links: bool = False
+) -> Iterator[MyDirEntryT]:
     for path in paths:
         yield from filter(
             filter_recall(recall),
@@ -72,11 +94,83 @@ def scan(paths: Sequence[Path], recursive: bool, relative: bool, recall: bool):
                 path,
                 dirs=False,
                 rec=recursive,
-                follow_symlinks=False,
+                follow_symlinks=follow_links,
                 relative=relative,
-                errorfunc=scandir_error_log_warning,
+                errorfunc=cast(Callable[[MyDirEntryT, Exception], None], scandir_error_log_warning),
             ),
         )
+
+
+def plugins_by_extension() -> Dict[str, List[PluginClass]]:
+    ret: Dict[str, List[PluginClass]] = {}
+    for class_, extensions in Filetypes.PLUGINS.items():
+        for ext in extensions:
+            ret.setdefault(ext, []).append(class_)
+    return ret
+
+
+def is_sniff_required(class_: PluginClass, ext: str) -> bool:
+    return ext in Filetypes.SNIFF_PLUGINS.get(class_, set())
+
+
+def select_plugin_class(
+    path: str, ext: str, file_size: int, candidates: Sequence[PluginClass]
+) -> Tuple[Optional[PluginClass], str]:
+    if len(candidates) == 1 and not is_sniff_required(candidates[0], ext):
+        return candidates[0], ""
+
+    matches = []
+    fallbacks = []
+    for class_ in candidates:
+        sniff = getattr(class_, "sniff", None)
+        if sniff is None:
+            if not is_sniff_required(class_, ext):
+                fallbacks.append(class_)
+        elif sniff(path, ext, file_size):
+            matches.append(class_)
+        elif not is_sniff_required(class_, ext):
+            fallbacks.append(class_)
+
+    if len(matches) == 1:
+        return matches[0], ""
+    if len(matches) > 1:
+        names = ", ".join(class_.__name__ for class_ in matches)
+        return None, f"Multiple validators matched extension {ext!r}: {names}"
+    if len(fallbacks) == 1:
+        return fallbacks[0], ""
+    if len(fallbacks) > 1:
+        names = ", ".join(class_.__name__ for class_ in fallbacks)
+        return None, f"Multiple validators registered for extension {ext!r} without sniffing: {names}"
+    return None, f"No validator matched extension {ext!r} by sniffing"
+
+
+def load_validator(class_: PluginClass, validators: Dict[PluginClass, Plugin]) -> Optional[Plugin]:
+    try:
+        return validators[class_]
+    except KeyError:
+        pass
+
+    config_path = USER_CONFIG_DIR / "config" / f"{class_.__name__}.json"
+    try:
+        config = read_json(config_path)
+    except FileNotFoundError:
+        logger.info("Could not find config for plugin '%s' (%s)", class_.__name__, os.fspath(config_path))
+        config = {}
+    except ValueError:
+        logger.exception("Could not load config for plugin '%s' (%s)", class_.__name__, os.fspath(config_path))
+        config = {}
+
+    try:
+        validator = class_(**config)
+    except TypeError:
+        logger.error("Cannot use plugin '%s' without config", class_.__name__)
+        return None
+    except PluginError as e:
+        logger.error("Cannot load plugin '%s': %s", class_.__name__, e)
+        return None
+
+    validators[class_] = validator
+    return validator
 
 
 def validate_paths(
@@ -85,9 +179,11 @@ def validate_paths(
     recursive: bool = False,
     relative: bool = False,
     recall: bool = False,
-    only: Optional[set] = None,
-    ignore: Optional[set] = None,
+    only: Optional[Set[str]] = None,
+    ignore: Optional[Set[str]] = None,
     resume_info: Optional[ReportData] = None,
+    mode: ValidationMode = ValidationMode.NORMAL,
+    follow_links: bool = False,
 ) -> None:
     get_relative_report_base(paths, relative)
 
@@ -103,7 +199,8 @@ def validate_paths(
     for class_, extensions in Filetypes.PLUGINS.items():
         logger.info("Loaded Filetype plugin %s for: %s", class_.__name__, ", ".join(extensions))
 
-    validators: Dict[str, Plugin] = {}
+    plugin_classes = plugins_by_extension()
+    validators: Dict[PluginClass, Plugin] = {}
     no_validators = ignore or set()
 
     columns = [
@@ -115,7 +212,7 @@ def validate_paths(
 
     with output as report, RichProgress(*columns) as progress:
         p = Progress(progress)
-        for entry in p.track(scan(paths, recursive, relative, recall)):
+        for entry in p.track(scan(paths, recursive, relative, recall, follow_links=follow_links)):
             logger.debug("Processing `%s`", os.fspath(entry))
             ext = entrysuffix(entry).lower()[1:]
 
@@ -155,41 +252,45 @@ def validate_paths(
 
             # get validator for ext
 
-            validator = None
-            try:
-                validator = validators[ext]
-            except KeyError:
-                for class_, extensions in Filetypes.PLUGINS.items():
-                    if ext in extensions:
-                        config_path = USER_CONFIG_DIR / "config" / f"{class_.__name__}.json"
-                        try:
-                            config = read_json(config_path)
-                        except FileNotFoundError:
-                            logger.info(
-                                "Could not find config for plugin '%s' (%s)", class_.__name__, os.fspath(config_path)
-                            )
-                            config = {}
-                        except ValueError:
-                            logger.exception(
-                                "Could not load config for plugin '%s' (%s)", class_.__name__, os.fspath(config_path)
-                            )
-                            config = {}
-                        try:
-                            validator = validators[ext] = class_(**config)
-                        except TypeError:
-                            logger.error("Cannot use plugin '%s' without config", class_.__name__)
-                        except PluginError as e:
-                            logger.error("Cannot load plugin '%s': %s", class_.__name__, e)
-
-            if not validator:
+            candidates = plugin_classes.get(ext)
+            if not candidates:
                 no_validators.add(ext)
                 logger.info("No validator found for file extension '%s'", ext)
+                continue
+
+            try:
+                validator_class, sniff_error = select_plugin_class(os.fspath(entry), ext, stat.st_size, candidates)
+            except OSError as e:
+                logger.warning("Sniffing '%s' failed due to file access error: %s", os.fspath(entry), e)
+                report.write(
+                    outpath,
+                    ReportEntry(code=-1, message=str(e), size=stat.st_size, mtime_ns=stat.st_mtime_ns),
+                )
+                continue
+            except Exception as e:
+                logger.exception("Sniffing '%s' failed", os.fspath(entry))
+                report.write(
+                    outpath,
+                    ReportEntry(code=-1, message=str(e), size=stat.st_size, mtime_ns=stat.st_mtime_ns),
+                )
+                continue
+
+            if validator_class is None:
+                report.write(
+                    outpath,
+                    ReportEntry(code=-1, message=sniff_error, size=stat.st_size, mtime_ns=stat.st_mtime_ns),
+                )
+                continue
+
+            validator = load_validator(validator_class, validators)
+            if validator is None:
+                no_validators.add(ext)
                 continue
 
             # validate file
 
             try:
-                code, message = validator.validate(os.fspath(entry), ext, stat.st_size)
+                code, message = validator.validate(os.fspath(entry), ext, stat.st_size, mode=mode)
             except KeyboardInterrupt:
                 logger.warning("Validating '%s' interrupted", os.fspath(entry))
                 raise
@@ -217,7 +318,7 @@ def main():
     parser.add_argument(
         "-d",
         "--reportdir",
-        type=out_dir,
+        type=is_dir_or_new_nofollow,
         default=DEFAULT_REPORTS_DIR,
         help="set output directory for reports",
     )
@@ -230,6 +331,12 @@ def main():
     )
     parser.add_argument("-r", "--recursive", action="store_true", help="scan directories recursively")
     parser.add_argument("-v", "--verbose", action="store_true", help="output debug info")
+    parser.add_argument(
+        "--mode",
+        choices=[mode.value for mode in ValidationMode],
+        default=ValidationMode.NORMAL.value,
+        help="validation profile: normal, recovery, or strict",
+    )
     parser.add_argument(
         "--only",
         metavar="EXT",
@@ -252,6 +359,11 @@ def main():
         "--recall",
         action="store_true",
         help="Download files which are currently only available online (on OneDrive for example), otherwise they are skipped.",
+    )
+    parser.add_argument(
+        "--follow-links",
+        action="store_true",
+        help="Follow symlinks or junctions.",
     )
     parser.add_argument("--resume", type=is_file, help="Resume validation using a previous XML report")
     parser.add_argument(
@@ -280,7 +392,8 @@ def main():
         parser.error(str(e))
 
     try:
-        resume_info = load_resume_info(args.resume, args.paths, args.relative, args.allow_resume_base_change)
+        mode = ValidationMode(args.mode)
+        resume_info = load_resume_info(args.resume, args.paths, args.relative, args.allow_resume_base_change, mode=mode)
     except ValueError as e:
         parser.error(str(e))
 
@@ -296,14 +409,16 @@ def main():
     ignore = set(args.ignore) if args.ignore else None
 
     if args.out == "xml":
+        args.reportdir.mkdir(parents=True, exist_ok=True)
         filename = "report_{}.xml".format(now().isoformat("_").replace(":", "."))
         reportpath = args.reportdir / filename
-        output = XmlReport(reportpath, args.xslfile, base=report_base)
+        output = XmlReport(reportpath, args.xslfile, base=report_base, mode=mode)
         logger.info("Writing report to `%s`", reportpath)
     elif args.out == "json":
+        args.reportdir.mkdir(parents=True, exist_ok=True)
         filename = "report_{}.json".format(now().isoformat("_").replace(":", "."))
         reportpath = args.reportdir / filename
-        output = JsonReport(reportpath)
+        output = JsonReport(reportpath, base=report_base, mode=mode)
         logger.info("Writing report to `%s`", reportpath)
     elif args.out == "stdout":
         output = Stdout()
@@ -324,6 +439,8 @@ def main():
         only,
         ignore,
         resume_info=resume_info,
+        mode=mode,
+        follow_links=args.follow_links,
     )
 
 

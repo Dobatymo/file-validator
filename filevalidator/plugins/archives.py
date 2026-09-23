@@ -9,7 +9,7 @@ from genutility.fileformats.rar import Rar, RarError  # use 'pip install rarfile
 from genutility.filesystem import fileextensions
 
 from ..limits import CommandError, CommandTimeout, run_command, timeout_result
-from ..plug import Filetypes, PluginError, ValidationResult
+from ..plug import Filetypes, PluginError, ValidationMode, ValidationResult
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +46,9 @@ class Archives:
                 f"unrar_binary={unrar_binary!r}, sevenzip_binary={sevenzip_binary!r}"
             )
 
-    def validate(self, path: str, ext: str, file_size: int, strict: bool = True) -> ValidationResult:
+    def validate(
+        self, path: str, ext: str, file_size: int, mode: ValidationMode = ValidationMode.NORMAL
+    ) -> ValidationResult:
         foundexe = True
         if (
             ext

@@ -32,17 +32,17 @@ repos:
     language_version: python3.13
     args: [--autofix]
 - repo: https://github.com/tox-dev/pyproject-fmt
-  rev: v2.25.1
+  rev: v2.29.4
   hooks:
   - id: pyproject-fmt
     language_version: python3.13
 - repo: https://github.com/bwhmather/ssort
-  rev: 0.16.0
+  rev: 0.17.0
   hooks:
   - id: ssort
     language_version: python3.13
 - repo: https://github.com/astral-sh/ruff-pre-commit
-  rev: v0.15.20
+  rev: v0.15.22
   hooks:
   - id: ruff-check
     args: [--fix]
@@ -58,22 +58,6 @@ repos:
   hooks:
   - id: uv-lock
     args: [--check]
-- repo: https://github.com/pre-commit/mirrors-mypy
-  rev: v1.14.1
-  hooks:
-  - id: mypy
-    args: [--install-types, --non-interactive, --show-error-codes]
-    additional_dependencies:
-    - beautifulsoup4==4.13.4
-    - genutility[args,datetime,filesystem,json]==0.0.113
-    - lxml==5.4.0
-    - pillow==10.4.0
-    - platformdirs==4.3.6
-    - pycdlib==1.14.0
-    - pypdf==4.3.1
-    - rich==14.0.0
-    - send2trash==1.8.3
-    - typing-extensions==4.13.2
 - repo: https://github.com/Yelp/detect-secrets
   rev: v1.5.0
   hooks:

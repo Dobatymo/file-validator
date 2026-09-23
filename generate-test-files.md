@@ -8,6 +8,8 @@ Commands needed to regenerate generated test fixtures.
 python generate-test-files.py
 ```
 
+The script uses the optional `images`, `jsonlz4`, and `fonts` dependencies.
+
 This covers:
 
 - `test-files/sqlite/good.sqlite`
@@ -25,6 +27,28 @@ This covers:
 - `test-files/vobsub/good.sub`
 - `test-files/vobsub/bad.not-vobsub.sub`
 - `test-files/vobsub/bad.truncated.sub`
+- `test-files/mobi/good.mobi`
+- `test-files/mobi/bad.not-mobi.mobi`
+- `test-files/mobi/bad.truncated.mobi`
+- `test-files/mobi/bad.zero-length-record.mobi`
+- `test-files/mobi/good.zero-length-aux-record.mobi`
+- `test-files/fonts/good.ttf`
+- `test-files/fonts/good.woff`
+- `test-files/fonts/good.woff2`
+- `test-files/fonts/good.ttc`
+- `test-files/fonts/bad.not-font.ttf`
+- `test-files/fonts/bad.truncated.ttf`
+- `test-files/fonts/bad.corrupt.woff2`
+- `test-files/office/good.docx`
+- `test-files/office/good.docm`
+- `test-files/office/good.xlsx`
+- `test-files/office/good.xlsm`
+- `test-files/office/good.pptx`
+- `test-files/office/good.pptm`
+- `test-files/office/bad.missing-main.docx`
+- `test-files/office/bad.malformed-member.docx`
+- `test-files/office/bad.wrong-content-type.docm`
+- `test-files/office/bad.recovered.docx`
 - `test-files/m3u8/bad.invalid-utf8.m3u8`
 - `test-files/nfo/bad.control-chars.nfo`
 

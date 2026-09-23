@@ -6,7 +6,7 @@ from typing import Optional
 from genutility.filesystem import fileextensions
 
 from ..limits import CommandError, CommandTimeout, run_command, timeout_result
-from ..plug import Filetypes, PluginError, ValidationResult
+from ..plug import Filetypes, PluginError, ValidationMode, ValidationResult
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +22,9 @@ class Videos:
         else:
             self.ffmpeg_binary = _binary
 
-    def validate(self, path: str, ext: str, file_size: int, strict: bool = True) -> ValidationResult:
+    def validate(
+        self, path: str, ext: str, file_size: int, mode: ValidationMode = ValidationMode.NORMAL
+    ) -> ValidationResult:
         cmd = [self.ffmpeg_binary, "-v", "error", "-nostats", "-i", path, "-f", "null", "-"]
         try:
             output = run_command(cmd, self.timeout)

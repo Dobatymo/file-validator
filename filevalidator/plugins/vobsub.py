@@ -1,6 +1,6 @@
 import re
 
-from ..plug import Filetypes, ValidationResult
+from ..plug import Filetypes, ValidationMode, ValidationResult
 
 PACK_START = b"\x00\x00\x01\xba"
 PRIVATE_STREAM_1 = b"\x00\x00\x01\xbd"
@@ -34,7 +34,9 @@ class VobSub:
     def __init__(self) -> None:
         pass
 
-    def validate(self, path: str, ext: str, file_size: int, strict: bool = True) -> ValidationResult:
+    def validate(
+        self, path: str, ext: str, file_size: int, mode: ValidationMode = ValidationMode.NORMAL
+    ) -> ValidationResult:
         if ext == "idx":
             return self.validate_idx(path)
         return self.validate_sub(path, file_size)

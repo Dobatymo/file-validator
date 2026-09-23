@@ -3,7 +3,7 @@ from typing import Iterator
 
 from genutility.iter import consume
 
-from ..plug import Filetypes, ValidationResult
+from ..plug import Filetypes, ValidationMode, ValidationResult
 
 
 def iter_wave(wr: wave.Wave_read, chunksize: int = 10000) -> Iterator[bytes]:
@@ -24,7 +24,9 @@ class WAVE:
     def __init__(self) -> None:
         pass
 
-    def validate(self, path: str, ext: str, file_size: int, strict: bool = True) -> ValidationResult:
+    def validate(
+        self, path: str, ext: str, file_size: int, mode: ValidationMode = ValidationMode.NORMAL
+    ) -> ValidationResult:
         try:
             with wave.open(path, "rb") as wr:
                 consume(iter_wave(wr))

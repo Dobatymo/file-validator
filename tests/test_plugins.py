@@ -5,17 +5,20 @@ import unittest
 from pathlib import Path
 
 from filevalidator.limits import CommandError, CommandTimeout, check_file_size, run_command, timeout_result
-from filevalidator.plug import PluginError
+from filevalidator.plug import PluginError, ValidationMode
 from filevalidator.plugins.archives import Archives
 from filevalidator.plugins.cue import CUE
 from filevalidator.plugins.executable import Executable
+from filevalidator.plugins.fonts import Fonts
 from filevalidator.plugins.images import Images
 from filevalidator.plugins.ini import INI
 from filevalidator.plugins.iso import Iso
 from filevalidator.plugins.json import JSON
 from filevalidator.plugins.jsonlz4 import JSONLZ4
 from filevalidator.plugins.m3u import M3U8
+from filevalidator.plugins.mobi import MOBI
 from filevalidator.plugins.nfo import NFO
+from filevalidator.plugins.office import Office
 from filevalidator.plugins.orc import ORC
 from filevalidator.plugins.parquet import Parquet
 from filevalidator.plugins.pdf import PDF
@@ -36,7 +39,9 @@ from filevalidator.plugins.zip import Zip
 def plugin_test(self, instance, name: str) -> None:
     for path in (Path("test-files") / name).glob("*"):
         with self.subTest(path=path):
-            code, message = instance.validate(os.fspath(path), path.suffix[1:], path.stat().st_size, strict=True)
+            code, message = instance.validate(
+                os.fspath(path), path.suffix[1:], path.stat().st_size, mode=ValidationMode.STRICT
+            )
             if path.name.startswith("good"):
                 truth = 0
             elif path.name.startswith("bad"):
@@ -58,6 +63,19 @@ class PluginsTest(unittest.TestCase):
 
     def test_executable(self):
         plugin_test(self, Executable(), "executable")
+
+    def test_fonts(self):
+        plugin_test(self, Fonts(), "fonts")
+
+    def test_office(self):
+        plugin_test(self, Office(), "office")
+
+    def test_office_recovery_mode_allows_readable_nonstandard_package(self):
+        path = Path("test-files/office/bad.recovered.docx")
+        validator = Office()
+
+        code, message = validator.validate(os.fspath(path), "docx", path.stat().st_size, mode=ValidationMode.RECOVERY)
+        self.assertEqual(0, code, message)
 
     def test_pdf(self):
         plugin_test(self, PDF(), "pdf")
@@ -97,6 +115,23 @@ class PluginsTest(unittest.TestCase):
 
     def test_m3u8(self):
         plugin_test(self, M3U8(), "m3u8")
+
+    def test_mobi(self):
+        plugin_test(self, MOBI(), "mobi")
+
+    def test_mobi_rejects_zero_length_text_record(self):
+        path = Path("test-files/mobi/bad.zero-length-record.mobi")
+
+        code, message = MOBI().validate(os.fspath(path), "mobi", path.stat().st_size, mode=ValidationMode.STRICT)
+        self.assertEqual(1, code, message)
+
+        code, message = MOBI().validate(os.fspath(path), "mobi", path.stat().st_size, mode=ValidationMode.NORMAL)
+        self.assertEqual(0, code, message)
+
+        code, message = MOBI(allow_zero_length_records=True).validate(
+            os.fspath(path), "mobi", path.stat().st_size, mode=ValidationMode.STRICT
+        )
+        self.assertEqual(0, code, message)
 
     def test_nfo(self):
         plugin_test(self, NFO(), "nfo")

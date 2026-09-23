@@ -1,1 +1,7 @@
-*.idx text diff merge
+test-files/office/*.docx -diff
+test-files/office/*.docm -diff
+test-files/office/*.xlsx -diff
+test-files/office/*.xlsm -diff
+test-files/office/*.pptx -diff
+test-files/office/*.pptm -diff
+test-files/vobsub/*.idx text diff

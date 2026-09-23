@@ -1,7 +1,7 @@
 import codecs
 import re
 
-from ..plug import Filetypes, ValidationResult
+from ..plug import Filetypes, ValidationMode, ValidationResult
 
 
 @Filetypes.plugin(["cue"])
@@ -43,7 +43,9 @@ class CUE:
                 return encoding
         return default
 
-    def validate(self, path: str, ext: str, file_size: int, strict: bool = True) -> ValidationResult:
+    def validate(
+        self, path: str, ext: str, file_size: int, mode: ValidationMode = ValidationMode.NORMAL
+    ) -> ValidationResult:
         encoding = self.get_encoding(path)
 
         with open(path, encoding=encoding) as fr:

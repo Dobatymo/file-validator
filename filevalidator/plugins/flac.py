@@ -6,7 +6,7 @@ from typing import Optional
 from genutility._files import to_dos_path
 
 from ..limits import CommandError, CommandTimeout, run_command, timeout_result
-from ..plug import Filetypes, PluginError, ValidationResult
+from ..plug import Filetypes, PluginError, ValidationMode, ValidationResult
 
 logger = logging.getLogger(__name__)
 
@@ -23,12 +23,14 @@ class FLAC:
         else:
             self.flac_binary = _binary
 
-    def validate(self, path: str, ext: str, file_size: int, strict: bool = True) -> ValidationResult:
+    def validate(
+        self, path: str, ext: str, file_size: int, mode: ValidationMode = ValidationMode.NORMAL
+    ) -> ValidationResult:
         if _is_win:
             path = to_dos_path(path)
 
         try:
-            if strict:
+            if mode is ValidationMode.STRICT:
                 cmd = [self.flac_binary, "-t", "-s", "-w", path]
             else:
                 cmd = [self.flac_binary, "-t", "-s", path]

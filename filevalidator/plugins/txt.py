@@ -1,4 +1,4 @@
-from ..plug import Filetypes, ValidationResult
+from ..plug import Filetypes, ValidationMode, ValidationResult
 
 
 @Filetypes.plugin(["txt"])
@@ -9,7 +9,9 @@ class TXT:
     def __init__(self) -> None:
         """Constructor is called once per program run."""
 
-    def validate(self, path: str, ext: str, file_size: int, strict: bool = True) -> ValidationResult:
+    def validate(
+        self, path: str, ext: str, file_size: int, mode: ValidationMode = ValidationMode.NORMAL
+    ) -> ValidationResult:
         """validate() is called for every file
         path: complete/path/to/file.exe
         ext: just the extension of the file e.g. "exe"

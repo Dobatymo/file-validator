@@ -19,10 +19,11 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
 ]
 dynamic = [ "description", "version" ]
 dependencies = [
-  "genutility[args,datetime,filesystem,json]>=0.0.107",
+  "genutility[args,datetime,filesystem,json]>=0.0.123",
   "lxml>=6",
   "platformdirs>=4",
   "rich>=14",
@@ -31,6 +32,10 @@ dependencies = [
 ]
 optional-dependencies.executable = [
   "pefile>=2024.8.26",
+]
+optional-dependencies.fonts = [
+  "brotli>=1.0.1",
+  "fonttools>=4.53",
 ]
 optional-dependencies.html = [ "beautifulsoup4" ]
 optional-dependencies.images = [
@@ -41,6 +46,7 @@ optional-dependencies.images = [
 ]
 optional-dependencies.iso = [ "pycdlib" ]
 optional-dependencies.jsonlz4 = [ "lz4" ]
+optional-dependencies.office = [ "defusedxml>=0.7" ]
 optional-dependencies.orc = [ "pyarrow>=17" ]
 optional-dependencies.parquet = [ "pyarrow" ]
 optional-dependencies.pdf = [
@@ -56,8 +62,15 @@ scripts.validator-process = "filevalidator.processreport:main"
 
 [dependency-groups]
 dev = [
+  "fonttools>=4.53",
+  "lz4",
+  "mypy>=1.14.1",
+  "pillow>=8.1.1; python_version<'3.9'",
+  "pillow>=11.3; python_version>='3.9'",
   "pytest>=8.3.5",
   "pytest-subtests>=0.13.1",
+  "types-pyyaml>=6.0.12.12",
+  "types-toml>=0.10.8.7",
 ]
 
 [tool.flit]
@@ -79,8 +92,10 @@ lint.extend-select = [
   "UP",
 ]
 lint.ignore = [ "B011", "S101", "S603" ]
+lint.pyupgrade.keep-runtime-typing = true
 
 [tool.mypy]
+exclude = "^test-files/"
 ignore_missing_imports = true
 warn_redundant_casts = true
 warn_unused_ignores = true
