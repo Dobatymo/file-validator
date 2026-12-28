@@ -48,8 +48,13 @@ optional arguments:
                         to stdout (default: xml)
 ```
 
-## Example
+## Examples
 - `py -m filevalidator.validator "C:\PUBLIC"`
+
+Put directories before `--only` or `--ignore`. Both options read all following values up to the next option as extensions. Include the leading dot in each extension.
+
+- `validator samples --only .txt .xml` scans only text and XML files.
+- `validator samples --ignore .txt` skips text files.
 
 ## Tests
 
