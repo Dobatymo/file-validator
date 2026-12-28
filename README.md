@@ -50,6 +50,12 @@ optional arguments:
 
 ## Example
 - `py -m filevalidator.validator "C:\PUBLIC"`
+- `py -m filevalidator.validator samples --only .txt .xml`
+- `py -m filevalidator.validator samples --ignore .txt`
+
+`--only` and `--ignore` take one or more extensions, so the directories have to come first:
+`validator --only .txt samples` is parsed as two extensions and rejected. Every extension needs
+the leading dot, `.txt` works while `txt` fails with `not a valid suffix. It must start with a dot`.
 
 ## Tests
 
