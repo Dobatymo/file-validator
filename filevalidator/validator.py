@@ -201,7 +201,7 @@ def validate_paths(
 
     plugin_classes = plugins_by_extension()
     validators: Dict[PluginClass, Plugin] = {}
-    no_validators = ignore or set()
+    no_validators = ignore.copy() if ignore else set()
 
     columns = [
         TextColumn("[progress.description]{task.description}"),
