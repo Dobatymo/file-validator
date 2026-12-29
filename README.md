@@ -49,7 +49,12 @@ optional arguments:
 ```
 
 ## Example
+
 - `py -m filevalidator.validator "C:\PUBLIC"`
+- `py -m filevalidator.validator "C:\PUBLIC" --only .txt .xml`
+- `py -m filevalidator.validator "C:\PUBLIC" --ignore .txt`
+
+Put directories before the extension filters, and include the leading dot on every extension. `--only` and `--ignore` accept one or more values, so `--only .txt "C:\PUBLIC"` takes `"C:\PUBLIC"` as another extension and fails with a `not a valid suffix` error. Likewise `--only txt` fails, while `--only .txt` works.
 
 ## Tests
 
