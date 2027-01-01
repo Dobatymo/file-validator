@@ -4,8 +4,10 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import List, Tuple
+from unittest.mock import patch
 
 from filevalidator.plug import Filetypes, ValidationMode
+from filevalidator.plugins.json import JSON
 from filevalidator.report import ReportEntry, XmlReport
 from filevalidator.validator import get_relative_report_base, load_resume_info, validate_paths
 
@@ -25,6 +27,21 @@ class CapturingReport:
 
 
 class ValidatorTest(unittest.TestCase):
+    @patch.dict(Filetypes.PLUGINS, {JSON: {"json"}})
+    def test_reusing_ignore_across_filtered_scans(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            directory = Path(tmpdir)
+            path = directory / "sample.json"
+            path.write_text("{}", encoding="utf-8")
+            ignore = {"xml"}
+
+            validate_paths([directory], CapturingReport(), only={"txt"}, ignore=ignore)
+            report = CapturingReport()
+            validate_paths([directory], report, only={"json"}, ignore=ignore)
+
+            self.assertEqual([path.name], [Path(name).name for name, _ in report.rows])
+            self.assertEqual({"xml"}, ignore)
+
     def test_validation_mode_is_forwarded(self):
         received_modes = []
 
