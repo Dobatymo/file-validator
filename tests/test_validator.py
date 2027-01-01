@@ -2,12 +2,13 @@ import os
 import shutil
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
-from typing import List, Tuple
+from typing import Iterator, List, Tuple
 from unittest.mock import patch
 
+from filevalidator import plugins
 from filevalidator.plug import Filetypes, ValidationMode
-from filevalidator.plugins.json import JSON
 from filevalidator.report import ReportEntry, XmlReport
 from filevalidator.validator import get_relative_report_base, load_resume_info, validate_paths
 
@@ -26,8 +27,15 @@ class CapturingReport:
         pass
 
 
+@contextmanager
+def isolated_plugins() -> Iterator[None]:
+    # Importing real plugins here would cache their modules but discard their
+    # registrations when the temporary registries are restored.
+    with patch.object(plugins, "__all__", []), patch.multiple(Filetypes, PLUGINS={}, SNIFF_PLUGINS={}):
+        yield
+
+
 class ValidatorTest(unittest.TestCase):
-    @patch.dict(Filetypes.PLUGINS, {JSON: {"json"}})
     def test_reusing_ignore_across_filtered_scans(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             directory = Path(tmpdir)
@@ -42,9 +50,11 @@ class ValidatorTest(unittest.TestCase):
             self.assertEqual([path.name], [Path(name).name for name, _ in report.rows])
             self.assertEqual({"xml"}, ignore)
 
+    @isolated_plugins()
     def test_validation_mode_is_forwarded(self):
         received_modes = []
 
+        @Filetypes.plugin(["mode"])
         class ModePlugin:
             def validate(self, path: str, ext: str, file_size: int, mode: ValidationMode = ValidationMode.NORMAL):
                 received_modes.append(mode)
@@ -55,16 +65,7 @@ class ValidatorTest(unittest.TestCase):
             path.write_text("content", encoding="utf-8")
             report = CapturingReport()
 
-            plugins = Filetypes.PLUGINS.copy()
-            sniff_plugins = Filetypes.SNIFF_PLUGINS.copy()
-            try:
-                Filetypes.PLUGINS[ModePlugin] = {"mode"}
-                validate_paths([Path(tmpdir)], report, only={"mode"}, mode=ValidationMode.RECOVERY)
-            finally:
-                Filetypes.PLUGINS.clear()
-                Filetypes.PLUGINS.update(plugins)
-                Filetypes.SNIFF_PLUGINS.clear()
-                Filetypes.SNIFF_PLUGINS.update(sniff_plugins)
+            validate_paths([Path(tmpdir)], report, only={"mode"}, mode=ValidationMode.RECOVERY)
 
         self.assertEqual([ValidationMode.RECOVERY], received_modes)
 
@@ -72,7 +73,9 @@ class ValidatorTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exactly one input directory"):
             get_relative_report_base([Path("first"), Path("second")], relative=True)
 
+    @isolated_plugins()
     def test_global_os_error_returns_unable_to_validate(self):
+        @Filetypes.plugin(["boom"])
         class MissingFilePlugin:
             def validate(self, path: str, ext: str, file_size: int, mode: ValidationMode = ValidationMode.NORMAL):
                 raise FileNotFoundError(2, "No such file or directory", path)
@@ -82,16 +85,7 @@ class ValidatorTest(unittest.TestCase):
             path.write_text("exists for scan", encoding="utf-8")
             report = CapturingReport()
 
-            plugins = Filetypes.PLUGINS.copy()
-            sniff_plugins = Filetypes.SNIFF_PLUGINS.copy()
-            try:
-                Filetypes.PLUGINS[MissingFilePlugin] = {"boom"}
-                validate_paths([Path(tmpdir)], report, only={"boom"})
-            finally:
-                Filetypes.PLUGINS.clear()
-                Filetypes.PLUGINS.update(plugins)
-                Filetypes.SNIFF_PLUGINS.clear()
-                Filetypes.SNIFF_PLUGINS.update(sniff_plugins)
+            validate_paths([Path(tmpdir)], report, only={"boom"})
 
         self.assertEqual(1, len(report.rows))
         reported_path, entry = report.rows[0]
@@ -102,9 +96,11 @@ class ValidatorTest(unittest.TestCase):
         self.assertEqual(len("exists for scan"), entry.size)
         self.assertIsInstance(entry.mtime_ns, int)
 
+    @isolated_plugins()
     def test_scan_records_metadata_from_before_validation(self):
         received_sizes = []
 
+        @Filetypes.plugin(["mutate"])
         class MutatingPlugin:
             def validate(self, path: str, ext: str, file_size: int, mode: ValidationMode = ValidationMode.NORMAL):
                 received_sizes.append(file_size)
@@ -118,16 +114,7 @@ class ValidatorTest(unittest.TestCase):
             original_stat = path.stat()
             report = CapturingReport()
 
-            plugins = Filetypes.PLUGINS.copy()
-            sniff_plugins = Filetypes.SNIFF_PLUGINS.copy()
-            try:
-                Filetypes.PLUGINS[MutatingPlugin] = {"mutate"}
-                validate_paths([Path(tmpdir)], report, only={"mutate"})
-            finally:
-                Filetypes.PLUGINS.clear()
-                Filetypes.PLUGINS.update(plugins)
-                Filetypes.SNIFF_PLUGINS.clear()
-                Filetypes.SNIFF_PLUGINS.update(sniff_plugins)
+            validate_paths([Path(tmpdir)], report, only={"mutate"})
 
         self.assertEqual(1, len(report.rows))
         _reported_path, entry = report.rows[0]
@@ -137,7 +124,9 @@ class ValidatorTest(unittest.TestCase):
         self.assertEqual(original_stat.st_mtime_ns, entry.mtime_ns)
         self.assertEqual([original_stat.st_size], received_sizes)
 
+    @isolated_plugins()
     def test_stale_resume_entry_is_revalidated(self):
+        @Filetypes.plugin(["resume"])
         class InvalidPlugin:
             def validate(self, path: str, ext: str, file_size: int, mode: ValidationMode = ValidationMode.NORMAL):
                 return (1, "new validation result")
@@ -150,22 +139,13 @@ class ValidatorTest(unittest.TestCase):
                 report.write(path.name, ReportEntry(code=0, message="stale result", size=1, mtime_ns=1))
 
             output = CapturingReport()
-            plugins = Filetypes.PLUGINS.copy()
-            sniff_plugins = Filetypes.SNIFF_PLUGINS.copy()
-            try:
-                Filetypes.PLUGINS[InvalidPlugin] = {"resume"}
-                validate_paths(
-                    [Path(tmpdir)],
-                    output,
-                    relative=True,
-                    only={"resume"},
-                    resume_info=load_resume_info(report_path, [Path(tmpdir)], True),
-                )
-            finally:
-                Filetypes.PLUGINS.clear()
-                Filetypes.PLUGINS.update(plugins)
-                Filetypes.SNIFF_PLUGINS.clear()
-                Filetypes.SNIFF_PLUGINS.update(sniff_plugins)
+            validate_paths(
+                [Path(tmpdir)],
+                output,
+                relative=True,
+                only={"resume"},
+                resume_info=load_resume_info(report_path, [Path(tmpdir)], True),
+            )
 
         self.assertEqual(1, len(output.rows))
         _reported_path, entry = output.rows[0]
@@ -223,7 +203,9 @@ class ValidatorTest(unittest.TestCase):
 
         self.assertEqual([("sample.resume", ReportEntry(0, "old result", stat.st_size, stat.st_mtime_ns))], output.rows)
 
+    @isolated_plugins()
     def test_sniffing_selects_matching_plugin_for_overloaded_extension(self):
+        @Filetypes.plugin(["over"], sniff=True)
         class FirstPlugin:
             @classmethod
             def sniff(cls, path: str, ext: str, file_size: int) -> bool:
@@ -233,6 +215,7 @@ class ValidatorTest(unittest.TestCase):
             def validate(self, path: str, ext: str, file_size: int, mode: ValidationMode = ValidationMode.NORMAL):
                 return (1, "first")
 
+        @Filetypes.plugin(["over"], sniff=True)
         class SecondPlugin:
             @classmethod
             def sniff(cls, path: str, ext: str, file_size: int) -> bool:
@@ -247,26 +230,16 @@ class ValidatorTest(unittest.TestCase):
             path.write_bytes(b"b")
             output = CapturingReport()
 
-            plugins = Filetypes.PLUGINS.copy()
-            sniff_plugins = Filetypes.SNIFF_PLUGINS.copy()
-            try:
-                Filetypes.PLUGINS[FirstPlugin] = {"over"}
-                Filetypes.PLUGINS[SecondPlugin] = {"over"}
-                Filetypes.SNIFF_PLUGINS[FirstPlugin] = {"over"}
-                Filetypes.SNIFF_PLUGINS[SecondPlugin] = {"over"}
-                validate_paths([Path(tmpdir)], output, only={"over"})
-            finally:
-                Filetypes.PLUGINS.clear()
-                Filetypes.PLUGINS.update(plugins)
-                Filetypes.SNIFF_PLUGINS.clear()
-                Filetypes.SNIFF_PLUGINS.update(sniff_plugins)
+            validate_paths([Path(tmpdir)], output, only={"over"})
 
         self.assertEqual(1, len(output.rows))
         _reported_path, entry = output.rows[0]
         self.assertEqual(0, entry.code)
         self.assertEqual("second", entry.message)
 
+    @isolated_plugins()
     def test_sniffing_reports_unmatched_known_extension(self):
+        @Filetypes.plugin(["over"], sniff=True)
         class SniffPlugin:
             @classmethod
             def sniff(cls, path: str, ext: str, file_size: int) -> bool:
@@ -280,24 +253,16 @@ class ValidatorTest(unittest.TestCase):
             path.write_bytes(b"?")
             output = CapturingReport()
 
-            plugins = Filetypes.PLUGINS.copy()
-            sniff_plugins = Filetypes.SNIFF_PLUGINS.copy()
-            try:
-                Filetypes.PLUGINS[SniffPlugin] = {"over"}
-                Filetypes.SNIFF_PLUGINS[SniffPlugin] = {"over"}
-                validate_paths([Path(tmpdir)], output, only={"over"})
-            finally:
-                Filetypes.PLUGINS.clear()
-                Filetypes.PLUGINS.update(plugins)
-                Filetypes.SNIFF_PLUGINS.clear()
-                Filetypes.SNIFF_PLUGINS.update(sniff_plugins)
+            validate_paths([Path(tmpdir)], output, only={"over"})
 
         self.assertEqual(1, len(output.rows))
         _reported_path, entry = output.rows[0]
         self.assertEqual(-1, entry.code)
         self.assertIn("No validator matched extension 'over' by sniffing", entry.message)
 
+    @isolated_plugins()
     def test_sniffing_exception_is_reported_without_stopping_scan(self):
+        @Filetypes.plugin(["over"], sniff=True)
         class BrokenSniffPlugin:
             @classmethod
             def sniff(cls, path: str, ext: str, file_size: int) -> bool:
@@ -306,6 +271,7 @@ class ValidatorTest(unittest.TestCase):
             def validate(self, path: str, ext: str, file_size: int, mode: ValidationMode = ValidationMode.NORMAL):
                 return (0, "")
 
+        @Filetypes.plugin(["continued"])
         class ContinuedPlugin:
             def validate(self, path: str, ext: str, file_size: int, mode: ValidationMode = ValidationMode.NORMAL):
                 return (0, "continued")
@@ -317,18 +283,7 @@ class ValidatorTest(unittest.TestCase):
             continued_path.write_bytes(b"ok")
             output = CapturingReport()
 
-            plugins = Filetypes.PLUGINS.copy()
-            sniff_plugins = Filetypes.SNIFF_PLUGINS.copy()
-            try:
-                Filetypes.PLUGINS[BrokenSniffPlugin] = {"over"}
-                Filetypes.SNIFF_PLUGINS[BrokenSniffPlugin] = {"over"}
-                Filetypes.PLUGINS[ContinuedPlugin] = {"continued"}
-                validate_paths([Path(tmpdir)], output, only={"over", "continued"})
-            finally:
-                Filetypes.PLUGINS.clear()
-                Filetypes.PLUGINS.update(plugins)
-                Filetypes.SNIFF_PLUGINS.clear()
-                Filetypes.SNIFF_PLUGINS.update(sniff_plugins)
+            validate_paths([Path(tmpdir)], output, only={"over", "continued"})
 
         entries = {Path(path).suffix[1:]: entry for path, entry in output.rows}
         self.assertEqual({"over", "continued"}, set(entries))
